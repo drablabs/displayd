@@ -1,13 +1,11 @@
 name: Build and release
 
-# Publishing a GitHub release (e.g. tag v0.2.0) builds Displayd.exe and attaches it to that release.
-# Installed copies of Displayd see the new release and offer to update.
-# Pushes to main just build, to catch errors early (the exe is kept as a workflow artifact).
+# Every push to main builds Displayd.exe.
+# If the number in VERSION has no release yet, the build publishes release v<VERSION>
+# with the exe attached (notes from RELEASE_NOTES.md). Installed copies then offer the update.
 on:
   push:
     branches: [main]
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -23,16 +21,10 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Work out version
+      - name: Read version
         id: ver
         shell: bash
-        run: |
-          TAG="${{ github.event.release.tag_name }}"
-          if [[ -n "$TAG" ]]; then
-            echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=0.0.0" >> "$GITHUB_OUTPUT"
-          fi
+        run: echo "version=$(tr -d ' \r\n' < VERSION)" >> "$GITHUB_OUTPUT"
 
       - name: Publish
         run: >
@@ -45,9 +37,15 @@ jobs:
           name: Displayd
           path: out/Displayd.exe
 
-      - name: Attach exe to the release
-        if: github.event_name == 'release'
+      - name: Release if this version is new
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" out/Displayd.exe --clobber
+          TAG: v${{ steps.ver.outputs.version }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; nothing to publish."
+          else
+            gh release create "$TAG" out/Displayd.exe --target "$GITHUB_SHA" \
+              --title "Displayd ${TAG#v}" -F RELEASE_NOTES.md
+          fi
