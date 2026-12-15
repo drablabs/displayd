@@ -1,1 +1,1 @@
-Fix: installing could fail with "Access to the path is denied" (for example after antivirus blocked a first attempt). The error now also says which step and folder failed.
+Fix: if the usual install folder is blocked (for example a file left locked by antivirus), Displayd now installs to %LOCALAPPDATA%\Displayd\App instead of giving up.

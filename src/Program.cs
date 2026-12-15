@@ -9,10 +9,31 @@ internal static class Program
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private static Mutex? _mutex;
 
-    public static string InstallDir { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Displayd");
+    private static readonly string LocalAppData =
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+    /// <summary>
+    /// Where Displayd installs itself. If the first folder is unusable (e.g. antivirus left a locked file
+    /// there), the second is used instead.
+    /// </summary>
+    private static readonly string[] InstallDirs =
+    {
+        Path.Combine(LocalAppData, "Programs", "Displayd"),
+        Path.Combine(LocalAppData, "Displayd", "App"),
+    };
+
+    private static string? _installDir;
+
+    public static string InstallDir => _installDir ??=
+        InstallDirs.FirstOrDefault(d => IsUnder(Environment.ProcessPath!, d))
+        ?? InstallDirs.FirstOrDefault(d => File.Exists(Path.Combine(d, "Displayd.exe")))
+        ?? InstallDirs[0];
 
     public static string InstalledExe => Path.Combine(InstallDir, "Displayd.exe");
+
+    private static bool IsUnder(string file, string dir) =>
+        string.Equals(Path.GetDirectoryName(Path.GetFullPath(file))?.TrimEnd('\\'),
+            Path.GetFullPath(dir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 
     [STAThread]
     private static void Main(string[] args)
@@ -48,53 +69,55 @@ internal static class Program
     }
 
     private static bool IsRunningFromInstallDir() =>
-        string.Equals(Path.GetFullPath(Environment.ProcessPath!), Path.GetFullPath(InstalledExe),
-            StringComparison.OrdinalIgnoreCase);
+        InstallDirs.Any(d => IsUnder(Environment.ProcessPath!, d));
 
-    /// <summary>Copies the exe to %LOCALAPPDATA%\Programs\Displayd and starts it from there.</summary>
+    /// <summary>Copies the exe into the install folder and starts it from there.</summary>
     private static bool InstallSelf()
     {
-        string step = "create the folder";
-        try
+        var errors = new List<string>();
+        foreach (var dir in InstallDirs)
         {
-            bool firstInstall = !File.Exists(InstalledExe);
-            Directory.CreateDirectory(InstallDir);
-            if (File.Exists(InstalledExe))
+            string step = "create the folder";
+            try
             {
-                // Clear read-only flags left behind by antivirus or a copy from elsewhere.
-                foreach (var f in Directory.GetFiles(InstallDir, "*.exe"))
-                    File.SetAttributes(f, FileAttributes.Normal);
-
-                step = "replace the existing copy";
-                try { File.Delete(InstalledExe); }
-                catch
+                var target = Path.Combine(dir, "Displayd.exe");
+                bool firstInstall = !InstallDirs.Any(d => File.Exists(Path.Combine(d, "Displayd.exe")));
+                Directory.CreateDirectory(dir);
+                if (File.Exists(target))
                 {
-                    // It may be in use; move it aside instead (Windows allows renaming a running exe).
-                    var old = Path.Combine(InstallDir, $"Displayd.old-{DateTime.Now:yyyyMMddHHmmss}.exe");
-                    File.Move(InstalledExe, old);
+                    step = "replace the existing copy";
+                    try { File.SetAttributes(target, FileAttributes.Normal); } catch { }
+                    try { File.Delete(target); }
+                    catch
+                    {
+                        // It may be in use; move it aside instead (Windows allows renaming a running exe).
+                        File.Move(target, Path.Combine(dir, $"Displayd.old-{DateTime.Now:yyyyMMddHHmmss}.exe"));
+                    }
                 }
+                step = "copy Displayd.exe";
+                File.Copy(Environment.ProcessPath!, target, overwrite: true);
+                try { File.SetAttributes(target, FileAttributes.Normal); } catch { }
+
+                _installDir = dir;
+                if (firstInstall || StartsWithWindows) SetStartWithWindows(true);
+                CreateStartMenuShortcut();
+
+                ReleaseSingleInstance();
+                Process.Start(new ProcessStartInfo(target, "--installed") { UseShellExecute = false });
+                return true;
             }
-            step = "copy Displayd.exe";
-            File.Copy(Environment.ProcessPath!, InstalledExe, overwrite: true);
-            File.SetAttributes(InstalledExe, FileAttributes.Normal);
-
-            if (firstInstall) SetStartWithWindows(true);
-            CreateStartMenuShortcut();
-
-            ReleaseSingleInstance();
-            Process.Start(new ProcessStartInfo(InstalledExe, "--installed") { UseShellExecute = false });
-            return true;
+            catch (Exception ex)
+            {
+                Store.Log($"Install to {dir} failed at '{step}': " + ex);
+                errors.Add($"{dir}\n  failed to {step}: {ex.Message}");
+            }
         }
-        catch (Exception ex)
-        {
-            Store.Log($"Install failed at '{step}': " + ex);
-            MessageBox.Show(
-                $"Couldn't install Displayd (failed to {step}), so it will just run from here.\n\n" +
-                $"{ex.Message}\n\nInstall folder: {InstallDir}\n\n" +
-                "If antivirus blocked an earlier attempt, delete that folder and run Displayd.exe again.",
-                "Displayd", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return false;
-        }
+
+        MessageBox.Show(
+            "Couldn't install Displayd, so it will just run from here.\n\n" + string.Join("\n\n", errors) +
+            "\n\nIf antivirus blocked an earlier attempt, restart the PC, delete those folders, and run Displayd.exe again.",
+            "Displayd", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        return false;
     }
 
     private static void CreateStartMenuShortcut()
