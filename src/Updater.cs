@@ -98,10 +98,9 @@ internal static class Updater
         try
         {
             var dir = Path.GetDirectoryName(Environment.ProcessPath!)!;
-            foreach (var f in new[] { "Displayd.old.exe", "Displayd.new.exe" })
+            foreach (var p in Directory.GetFiles(dir, "Displayd.old*.exe").Append(Path.Combine(dir, "Displayd.new.exe")))
             {
-                var p = Path.Combine(dir, f);
-                if (File.Exists(p)) File.Delete(p);
+                try { if (File.Exists(p)) File.Delete(p); } catch { /* still in use; next time */ }
             }
         }
         catch { /* the old exe may still be closing; we'll try again next start */ }

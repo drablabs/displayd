@@ -54,17 +54,29 @@ internal static class Program
     /// <summary>Copies the exe to %LOCALAPPDATA%\Programs\Displayd and starts it from there.</summary>
     private static bool InstallSelf()
     {
+        string step = "create the folder";
         try
         {
             bool firstInstall = !File.Exists(InstalledExe);
             Directory.CreateDirectory(InstallDir);
             if (File.Exists(InstalledExe))
             {
-                var old = Path.Combine(InstallDir, "Displayd.old.exe");
-                if (File.Exists(old)) File.Delete(old);
-                File.Move(InstalledExe, old);
+                // Clear read-only flags left behind by antivirus or a copy from elsewhere.
+                foreach (var f in Directory.GetFiles(InstallDir, "*.exe"))
+                    File.SetAttributes(f, FileAttributes.Normal);
+
+                step = "replace the existing copy";
+                try { File.Delete(InstalledExe); }
+                catch
+                {
+                    // It may be in use; move it aside instead (Windows allows renaming a running exe).
+                    var old = Path.Combine(InstallDir, $"Displayd.old-{DateTime.Now:yyyyMMddHHmmss}.exe");
+                    File.Move(InstalledExe, old);
+                }
             }
-            File.Copy(Environment.ProcessPath!, InstalledExe);
+            step = "copy Displayd.exe";
+            File.Copy(Environment.ProcessPath!, InstalledExe, overwrite: true);
+            File.SetAttributes(InstalledExe, FileAttributes.Normal);
 
             if (firstInstall) SetStartWithWindows(true);
             CreateStartMenuShortcut();
@@ -75,8 +87,11 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            Store.Log("Install failed: " + ex);
-            MessageBox.Show("Couldn't install Displayd, so it will just run from here.\n\n" + ex.Message,
+            Store.Log($"Install failed at '{step}': " + ex);
+            MessageBox.Show(
+                $"Couldn't install Displayd (failed to {step}), so it will just run from here.\n\n" +
+                $"{ex.Message}\n\nInstall folder: {InstallDir}\n\n" +
+                "If antivirus blocked an earlier attempt, delete that folder and run Displayd.exe again.",
                 "Displayd", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
