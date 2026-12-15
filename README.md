@@ -40,5 +40,5 @@ Moving windows between virtual desktops uses undocumented Windows interfaces (th
 ## Releasing an update
 
 1. Change the code and update `RELEASE_NOTES.md`.
-2. Push a tag: `git tag v0.2.0 && git push origin v0.2.0`.
-3. GitHub Actions builds `Displayd.exe` and publishes the release. Every installed copy offers the update within about 6 hours, or right away from the tray menu → **Check for updates**.
+2. Publish a GitHub release with a tag like `v0.2.0` (Releases → Draft a new release, or `gh release create v0.2.0 -F RELEASE_NOTES.md`).
+3. GitHub Actions builds `Displayd.exe` and attaches it to the release. Every installed copy offers the update within about 6 hours, or right away from the tray menu → **Check for updates**.

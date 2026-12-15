@@ -22,7 +22,7 @@ internal sealed class TrayApp : ApplicationContext
         Store.SaveSettings(_settings);
         Store.Log($"Displayd {Updater.CurrentVersionText} started on Windows {Environment.OSVersion.Version}.");
 
-        _chrome = new ChromeLayout(_vd, () => _settings, Notify);
+        _chrome = new ChromeLayout(_vd, () => _settings, msg => Notify(msg));
         _zones = new ZoneManager(() => _settings);
 
         var menu = new ContextMenuStrip();
