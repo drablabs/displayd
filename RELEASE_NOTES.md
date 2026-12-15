@@ -1,5 +1,6 @@
-First version.
+Firefox support.
 
-- Remembers where every Chrome window is (virtual desktop, monitor, size) and puts them back when Chrome restores its session.
-- Screen zones: split a monitor into side-by-side zones; snap with Ctrl+Alt+1/2/3, Ctrl+Alt+←/→, or Shift while dragging.
-- Starts with Windows and updates itself.
+- Displayd now remembers and restores Firefox windows as well as Chrome. Each browser has its own saved layout, so you can use either or both.
+- For Firefox: Settings → General → Startup → tick "Open previous windows and tabs", and quit with ☰ → Exit (or Ctrl+Shift+Q).
+- Tray menu items now say "browser" and act on whichever browsers are open; Diagnostics lists Chrome and Firefox separately.
+- Fixed: leftover files from an update are now cleaned up after the update finishes.

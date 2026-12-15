@@ -16,6 +16,7 @@ internal sealed class ZoneLayout
 
 internal sealed class AppSettings
 {
+    // Names kept from 0.1.0 so saved settings carry over; they now apply to every supported browser.
     public bool AutoSaveChromeLayout { get; set; } = true;
     public bool AutoArrangeOnChromeStart { get; set; } = true;
     public bool ZonesEnabled { get; set; } = true;
@@ -57,7 +58,6 @@ internal static class Store
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Displayd");
 
     private static string SettingsPath => Path.Combine(Dir, "settings.json");
-    private static string LayoutPath => Path.Combine(Dir, "chrome-layout.json");
     public static string LogPath => Path.Combine(Dir, "displayd.log");
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
@@ -65,8 +65,8 @@ internal static class Store
     public static AppSettings LoadSettings() => Load<AppSettings>(SettingsPath) ?? new AppSettings();
     public static void SaveSettings(AppSettings s) => Save(SettingsPath, s);
 
-    public static SavedLayout? LoadLayout() => Load<SavedLayout>(LayoutPath);
-    public static void SaveLayout(SavedLayout l) => Save(LayoutPath, l);
+    public static SavedLayout? LoadLayout(string file) => Load<SavedLayout>(Path.Combine(Dir, file));
+    public static void SaveLayout(string file, SavedLayout l) => Save(Path.Combine(Dir, file), l);
 
     private static T? Load<T>(string path) where T : class
     {

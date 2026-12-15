@@ -7,7 +7,7 @@ internal sealed class TrayApp : ApplicationContext
     private AppSettings _settings;
     private readonly VirtualDesktops _vd = new();
     private readonly NotifyIcon _icon;
-    private readonly ChromeLayout _chrome;
+    private readonly List<BrowserLayout> _browsers;
     private readonly ZoneManager _zones;
     private readonly System.Windows.Forms.Timer _updateTimer = new();
     private readonly ToolStripMenuItem _updateItem;
@@ -22,22 +22,18 @@ internal sealed class TrayApp : ApplicationContext
         Store.SaveSettings(_settings);
         Store.Log($"Displayd {Updater.CurrentVersionText} started on Windows {Environment.OSVersion.Version}.");
 
-        _chrome = new ChromeLayout(_vd, () => _settings, msg => Notify(msg));
+        _browsers = Browser.All.Select(b => new BrowserLayout(b, _vd, () => _settings, msg => Notify(msg))).ToList();
         _zones = new ZoneManager(() => _settings);
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(new ToolStripMenuItem($"Displayd {Updater.CurrentVersionText}") { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
 
-        menu.Items.Add("Arrange Chrome windows now", null, (_, _) => Notify(_chrome.Arrange(automatic: false)));
-        menu.Items.Add("Save Chrome layout now", null, (_, _) =>
-        {
-            int n = _chrome.SaveNow();
-            Notify(n == 0 ? "Chrome isn't open, nothing to save." : $"Saved the layout of {n} Chrome window(s).");
-        });
-        menu.Items.Add(Toggle("Remember Chrome layout automatically", () => _settings.AutoSaveChromeLayout,
+        menu.Items.Add("Arrange browser windows now", null, (_, _) => Notify(ArrangeAll()));
+        menu.Items.Add("Save browser layout now", null, (_, _) => Notify(SaveAll()));
+        menu.Items.Add(Toggle("Remember browser layout automatically", () => _settings.AutoSaveChromeLayout,
             v => _settings.AutoSaveChromeLayout = v));
-        menu.Items.Add(Toggle("Arrange Chrome when it opens", () => _settings.AutoArrangeOnChromeStart,
+        menu.Items.Add(Toggle("Arrange the browser when it opens", () => _settings.AutoArrangeOnChromeStart,
             v => _settings.AutoArrangeOnChromeStart = v));
         menu.Items.Add(new ToolStripSeparator());
 
@@ -68,16 +64,17 @@ internal sealed class TrayApp : ApplicationContext
             if (_balloonIsUpdate && _pendingRelease != null) await InstallUpdate(_pendingRelease);
         };
 
-        _chrome.Start();
+        foreach (var b in _browsers) b.Start();
         _zones.Apply();
 
         if (args.Contains("--installed"))
-            Notify("Displayd is installed and running here in the tray. It starts with Windows and remembers your Chrome layout.");
+            Notify("Displayd is installed and running here in the tray. It starts with Windows and remembers your Chrome and Firefox layouts.");
         if (args.Contains("--updated"))
         {
             Notify($"Displayd updated to {Updater.CurrentVersionText}.");
             var t = new System.Windows.Forms.Timer { Interval = 5000 };
             t.Tick += (_, _) => { t.Stop(); t.Dispose(); Updater.CleanUp(); };
+            t.Start();
             t.Start();
         }
         else Updater.CleanUp();
@@ -162,7 +159,7 @@ internal sealed class TrayApp : ApplicationContext
         try
         {
             _icon.Text = "Displayd — updating…";
-            _chrome.SaveNow();
+            foreach (var b in _browsers) b.SaveNow();
             await Updater.InstallAsync(release);
             ExitThread();
         }
@@ -179,8 +176,6 @@ internal sealed class TrayApp : ApplicationContext
 
     private void ShowDiagnostics()
     {
-        var layout = Store.LoadLayout();
-        var live = _chrome.Snapshot();
         var lines = new List<string>
         {
             $"Displayd {Updater.CurrentVersionText}",
@@ -197,15 +192,20 @@ internal sealed class TrayApp : ApplicationContext
                       (s.Primary ? "  [main]" : "") +
                       (z != null && z.Ratios.Count > 0 ? $"  zones: {string.Join(" / ", z.Ratios)}" : ""));
         }
-        lines.Add("");
-        lines.Add($"Chrome windows open now: {live.Count}");
-        foreach (var w in live) lines.Add($"  Desktop {w.Desktop + 1}, {w.Monitor}: {Short(w.Title)}");
-        lines.Add("");
-        if (layout == null) lines.Add("Saved layout: none yet");
-        else
+        foreach (var b in _browsers)
         {
-            lines.Add($"Saved layout ({layout.SavedAt:ddd HH:mm}): {layout.Windows.Count} window(s)");
-            foreach (var w in layout.Windows) lines.Add($"  Desktop {w.Desktop + 1}, {w.Monitor}: {Short(w.Title)}");
+            var name = b.Browser.Name;
+            var live = b.Snapshot();
+            var layout = Store.LoadLayout(b.Browser.LayoutFile);
+            lines.Add("");
+            lines.Add($"{name} windows open now: {live.Count}");
+            foreach (var w in live) lines.Add($"  Desktop {w.Desktop + 1}, {w.Monitor}: {Short(w.Title)}");
+            if (layout == null) lines.Add($"Saved {name} layout: none yet");
+            else
+            {
+                lines.Add($"Saved {name} layout ({layout.SavedAt:ddd HH:mm}): {layout.Windows.Count} window(s)");
+                foreach (var w in layout.Windows) lines.Add($"  Desktop {w.Desktop + 1}, {w.Monitor}: {Short(w.Title)}");
+            }
         }
         lines.Add("");
         lines.Add($"Update source: {(string.IsNullOrEmpty(Updater.Repo(_settings)) ? "none" : Updater.Repo(_settings))}");
@@ -221,13 +221,29 @@ internal sealed class TrayApp : ApplicationContext
         }
     }
 
+    /// <summary>Arranges every supported browser that's open.</summary>
+    private string ArrangeAll()
+    {
+        var open = _browsers.Where(b => b.FindWindows().Count > 0).ToList();
+        if (open.Count == 0) return "Neither Chrome nor Firefox is open.";
+        return string.Join(" ", open.Select(b => b.Arrange(automatic: false)));
+    }
+
+    /// <summary>Saves the layout of every supported browser that's open.</summary>
+    private string SaveAll()
+    {
+        var saved = _browsers.Select(b => (b.Browser.Name, n: b.SaveNow())).Where(x => x.n > 0).ToList();
+        if (saved.Count == 0) return "Neither Chrome nor Firefox is open, nothing to save.";
+        return string.Join(" ", saved.Select(x => $"Saved the layout of {x.n} {x.Name} window(s)."));
+    }
+
     private static string Short(string s) => s.Length > 60 ? s[..60] + "…" : s;
 
     protected override void ExitThreadCore()
     {
         _icon.Visible = false;
         _icon.Dispose();
-        _chrome.Dispose();
+        foreach (var b in _browsers) b.Dispose();
         _zones.Dispose();
         _updateTimer.Dispose();
         base.ExitThreadCore();

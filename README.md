@@ -2,7 +2,7 @@
 
 A small Windows 11 tray app for people with lots of screens.
 
-- **Chrome layout across desktops and monitors.** Displayd quietly remembers where every Chrome window is: which virtual desktop, which monitor, what size, and whether it's maximised. When you open Chrome the next day and it restores your session, Displayd puts each window back where it was.
+- **Browser layout across desktops and monitors (Chrome and Firefox).** Displayd quietly remembers where every browser window is: which virtual desktop, which monitor, what size, and whether it's maximised. When you open the browser the next day and it restores your session, Displayd puts each window back where it was. Chrome and Firefox each get their own saved layout, so you can use either or both.
 - **Screen zones.** Split any monitor (e.g. an ultrawide) into side-by-side zones of whatever widths you like, and snap windows into them.
 - **Starts with Windows** and **updates itself** from this repo's GitHub releases.
 
@@ -12,14 +12,16 @@ A small Windows 11 tray app for people with lots of screens.
 2. Run it. Windows may show "Windows protected your PC" because the app isn't code-signed. Click **More info → Run anyway**.
 3. It installs itself to `%LOCALAPPDATA%\Programs\Displayd`, turns on start-with-Windows, and sits in the tray (near the clock; check the `^` overflow).
 
-## Daily use with Chrome
+## Daily use
 
-1. In Chrome, go to **Settings → On start-up → Continue where you left off**.
+1. Make the browser reopen your windows:
+   - **Chrome:** Settings → On start-up → **Continue where you left off**.
+   - **Firefox:** Settings → General → Startup → tick **Open previous windows and tabs**.
 2. Arrange your windows across your desktops and monitors once. Displayd saves the layout automatically every time it changes.
-3. At the end of the day, quit Chrome with **⋮ menu → Exit** (or **Ctrl+Shift+Q**). Don't close the windows one by one with the X, because then Chrome only reopens the last one.
-4. Next day, open Chrome. After a few seconds Displayd moves the windows back to their desktops and monitors.
+3. At the end of the day, quit the whole browser: Chrome **⋮ menu → Exit**, Firefox **☰ menu → Exit**, or **Ctrl+Shift+Q** in either. Don't close the windows one by one with the X, because then the browser only reopens the last one.
+4. Next day, open the browser. After a few seconds Displayd moves the windows back to their desktops and monitors.
 
-Tray menu → **Arrange Chrome windows now** does it on demand.
+Tray menu → **Arrange browser windows now** does it on demand.
 
 ## Zones
 

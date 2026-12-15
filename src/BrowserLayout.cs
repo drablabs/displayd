@@ -5,33 +5,48 @@ namespace Displayd;
 
 internal sealed record LiveWindow(IntPtr Hwnd, string Title, int Desktop, Native.WINDOWPLACEMENT Placement, string Monitor);
 
+/// <summary>A browser Displayd can follow: how to recognise its main windows and where its layout is saved.</summary>
+internal sealed record Browser(string Name, string ProcessName, string WindowClass, string[] TitleSuffixes, string LayoutFile)
+{
+    public static readonly Browser Chrome = new("Chrome", "chrome", "Chrome_WidgetWin_1",
+        new[] { " - Google Chrome" }, "chrome-layout.json");
+
+    public static readonly Browser Firefox = new("Firefox", "firefox", "MozillaWindowClass",
+        new[] { " \u2014 Mozilla Firefox", " - Mozilla Firefox" }, "firefox-layout.json");
+
+    public static readonly Browser[] All = { Chrome, Firefox };
+}
+
 /// <summary>
-/// Watches Chrome. While Chrome runs it keeps a saved copy of where every Chrome window is
-/// (virtual desktop, monitor, size, maximised). When Chrome starts and restores its session,
+/// Watches one browser. While it runs it keeps a saved copy of where every window is
+/// (virtual desktop, monitor, size, maximised). When the browser starts and restores its session,
 /// it puts each window back on the desktop/monitor it was on.
 /// </summary>
-internal sealed class ChromeLayout : IDisposable
+internal sealed class BrowserLayout : IDisposable
 {
+    public Browser Browser { get; }
+
     private readonly VirtualDesktops _vd;
     private readonly Func<AppSettings> _settings;
     private readonly Action<string> _notify;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 2000 };
 
-    private readonly Dictionary<uint, bool> _isChromePid = new();
+    private readonly Dictionary<uint, bool> _isBrowserPid = new();
 
-    private bool _chromeRunning;
+    private bool _running;
     private string? _prevSignature;
     private string? _committedSignature;
 
     // Arrange-on-start state
     private bool _pendingArrange;
-    private DateTime _chromeStartedAt;
+    private DateTime _startedAt;
     private string? _prevTitleSignature;
     private int _stableTicks;
     private DateTime _noSaveUntil = DateTime.MinValue;
 
-    public ChromeLayout(VirtualDesktops vd, Func<AppSettings> settings, Action<string> notify)
+    public BrowserLayout(Browser browser, VirtualDesktops vd, Func<AppSettings> settings, Action<string> notify)
     {
+        Browser = browser;
         _vd = vd;
         _settings = settings;
         _notify = notify;
@@ -40,28 +55,28 @@ internal sealed class ChromeLayout : IDisposable
 
     public void Start()
     {
-        // If Chrome is already open when Displayd starts, don't rearrange it.
-        _chromeRunning = FindChromeWindows().Count > 0;
+        // If the browser is already open when Displayd starts, don't rearrange it.
+        _running = FindWindows().Count > 0;
         _timer.Start();
     }
 
     // ------------------------------------------------------------------ enumeration
 
-    private bool IsChrome(uint pid)
+    private bool IsBrowserProcess(uint pid)
     {
-        if (_isChromePid.TryGetValue(pid, out bool v)) return v;
+        if (_isBrowserPid.TryGetValue(pid, out bool v)) return v;
         try
         {
             using var p = Process.GetProcessById((int)pid);
-            v = string.Equals(p.ProcessName, "chrome", StringComparison.OrdinalIgnoreCase);
+            v = string.Equals(p.ProcessName, Browser.ProcessName, StringComparison.OrdinalIgnoreCase);
         }
         catch { v = false; }
-        if (_isChromePid.Count > 500) _isChromePid.Clear();
-        _isChromePid[pid] = v;
+        if (_isBrowserPid.Count > 500) _isBrowserPid.Clear();
+        _isBrowserPid[pid] = v;
         return v;
     }
 
-    public List<IntPtr> FindChromeWindows()
+    public List<IntPtr> FindWindows()
     {
         var result = new List<IntPtr>();
         Native.EnumWindows((hwnd, _) =>
@@ -69,12 +84,12 @@ internal sealed class ChromeLayout : IDisposable
             if (!Native.IsWindowVisible(hwnd)) return true;
             if (Native.GetWindow(hwnd, Native.GW_OWNER) != IntPtr.Zero) return true;
             if ((Native.ExStyle(hwnd) & Native.WS_EX_TOOLWINDOW) != 0) return true;
-            if (Native.GetClass(hwnd) != "Chrome_WidgetWin_1") return true;
+            if (Native.GetClass(hwnd) != Browser.WindowClass) return true;
             if (string.IsNullOrWhiteSpace(Native.GetTitle(hwnd))) return true;
             var wp = Native.GetPlacement(hwnd);
             if (wp.rcNormalPosition.Width < 200 || wp.rcNormalPosition.Height < 150) return true;
             Native.GetWindowThreadProcessId(hwnd, out uint pid);
-            if (!IsChrome(pid)) return true;
+            if (!IsBrowserProcess(pid)) return true;
             result.Add(hwnd);
             return true;
         }, IntPtr.Zero);
@@ -83,7 +98,7 @@ internal sealed class ChromeLayout : IDisposable
 
     public List<LiveWindow> Snapshot()
     {
-        var hwnds = FindChromeWindows();
+        var hwnds = FindWindows();
         if (hwnds.Count == 0) return new();
         var ids = _vd.GetDesktopIds();
         return hwnds.Select(h =>
@@ -109,25 +124,25 @@ internal sealed class ChromeLayout : IDisposable
     private void TickCore()
     {
         var s = _settings();
-        var hwnds = FindChromeWindows();
+        var hwnds = FindWindows();
 
         if (hwnds.Count == 0)
         {
-            if (_chromeRunning) Store.Log("Chrome closed.");
-            _chromeRunning = false;
+            if (_running) Store.Log($"{Browser.Name} closed.");
+            _running = false;
             _pendingArrange = false;
             _prevSignature = null;
             return;
         }
 
-        if (!_chromeRunning)
+        if (!_running)
         {
-            _chromeRunning = true;
-            Store.Log($"Chrome started ({hwnds.Count} window(s)).");
-            if (s.AutoArrangeOnChromeStart && Store.LoadLayout() is { Windows.Count: > 0 })
+            _running = true;
+            Store.Log($"{Browser.Name} started ({hwnds.Count} window(s)).");
+            if (s.AutoArrangeOnChromeStart && Store.LoadLayout(Browser.LayoutFile) is { Windows.Count: > 0 })
             {
                 _pendingArrange = true;
-                _chromeStartedAt = DateTime.Now;
+                _startedAt = DateTime.Now;
                 _prevTitleSignature = null;
                 _stableTicks = 0;
             }
@@ -135,12 +150,12 @@ internal sealed class ChromeLayout : IDisposable
 
         if (_pendingArrange)
         {
-            // Wait for Chrome to finish restoring its windows and for their titles to settle.
+            // Wait for the browser to finish restoring its windows and for their titles to settle.
             var titleSig = string.Join("|", hwnds.OrderBy(h => h.ToInt64()).Select(h => h + "=" + Native.GetTitle(h)));
             _stableTicks = titleSig == _prevTitleSignature ? _stableTicks + 1 : 0;
             _prevTitleSignature = titleSig;
-            var elapsed = DateTime.Now - _chromeStartedAt;
-            var saved = Store.LoadLayout();
+            var elapsed = DateTime.Now - _startedAt;
+            var saved = Store.LoadLayout(Browser.LayoutFile);
             bool allBack = saved != null && hwnds.Count >= saved.Windows.Count;
 
             if ((_stableTicks >= 2 && elapsed.TotalSeconds >= 4 && allBack) ||
@@ -150,13 +165,13 @@ internal sealed class ChromeLayout : IDisposable
                 _pendingArrange = false;
                 Arrange(automatic: true);
             }
-            return; // never save while Chrome is still restoring
+            return; // never save while the browser is still restoring
         }
 
         if (!s.AutoSaveChromeLayout || DateTime.Now < _noSaveUntil) return;
 
         // Save only once a layout has been the same for two ticks in a row. When you quit
-        // Chrome, its windows disappear within a second, so a half-closed state never gets saved.
+        // the browser, its windows disappear within a second, so a half-closed state never gets saved.
         var snap = Snapshot();
         var sig = Signature(snap);
         if (sig == _prevSignature && sig != _committedSignature && snap.Count > 0)
@@ -167,7 +182,7 @@ internal sealed class ChromeLayout : IDisposable
         _prevSignature = sig;
     }
 
-    private static void Commit(List<LiveWindow> snap)
+    private void Commit(List<LiveWindow> snap)
     {
         var layout = new SavedLayout
         {
@@ -181,32 +196,31 @@ internal sealed class ChromeLayout : IDisposable
                 Normal = w.Placement.rcNormalPosition,
             }).ToList(),
         };
-        Store.SaveLayout(layout);
+        Store.SaveLayout(Browser.LayoutFile, layout);
     }
 
-    /// <summary>Saves the current Chrome layout immediately.</summary>
+    /// <summary>Saves the current layout immediately.</summary>
     public int SaveNow()
     {
         var snap = Snapshot();
         if (snap.Count == 0) return 0;
         Commit(snap);
         _committedSignature = Signature(snap);
-        Store.Log($"Layout saved manually ({snap.Count} windows).");
+        Store.Log($"{Browser.Name} layout saved manually ({snap.Count} windows).");
         return snap.Count;
     }
 
     // ------------------------------------------------------------------ arrange
 
     private static readonly Regex Counter = new(@"^\(\d+\+?\)\s*|\d+", RegexOptions.Compiled);
-    private const string ChromeSuffix = " - Google Chrome";
-
-    private static string Normalize(string title)
+    private string Normalize(string title)
     {
-        if (title.EndsWith(ChromeSuffix)) title = title[..^ChromeSuffix.Length];
+        foreach (var suffix in Browser.TitleSuffixes)
+            if (title.EndsWith(suffix)) { title = title[..^suffix.Length]; break; }
         return Counter.Replace(title, "").Trim().ToLowerInvariant();
     }
 
-    private static int Score(SavedWindow s, LiveWindow w)
+    private int Score(SavedWindow s, LiveWindow w)
     {
         int score = 0;
         if (s.Title == w.Title) score += 100;
@@ -231,14 +245,14 @@ internal sealed class ChromeLayout : IDisposable
         return score;
     }
 
-    /// <summary>Puts Chrome windows back where the saved layout says.</summary>
+    /// <summary>Puts the browser's windows back where the saved layout says.</summary>
     public string Arrange(bool automatic)
     {
-        var saved = Store.LoadLayout();
-        if (saved == null || saved.Windows.Count == 0) return "No saved layout yet.";
+        var saved = Store.LoadLayout(Browser.LayoutFile);
+        if (saved == null || saved.Windows.Count == 0) return $"No saved {Browser.Name} layout yet.";
 
         var live = Snapshot();
-        if (live.Count == 0) return "Chrome isn't open.";
+        if (live.Count == 0) return $"{Browser.Name} isn't open.";
 
         // Greedy best-match between saved slots and open windows.
         var pairs = new List<(SavedWindow s, LiveWindow w, int score)>();
@@ -293,8 +307,8 @@ internal sealed class ChromeLayout : IDisposable
 
         var desktops = matches.Select(m => m.s.Desktop).Distinct().Count();
         var msg = failed == 0
-            ? $"Arranged {moved} Chrome window(s) across {desktops} desktop(s)."
-            : $"Arranged {moved} Chrome window(s); {failed} couldn't be moved to their desktop ({_vd.LastError}).";
+            ? $"Arranged {moved} {Browser.Name} window(s) across {desktops} desktop(s)."
+            : $"Arranged {moved} {Browser.Name} window(s); {failed} couldn't be moved to their desktop ({_vd.LastError}).";
         if (live.Count > matches.Count) msg += $" {live.Count - matches.Count} new window(s) left as they were.";
         Store.Log((automatic ? "Auto-arrange: " : "Arrange: ") + msg);
         if (automatic) _notify(msg);
